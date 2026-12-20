@@ -1680,10 +1680,13 @@ class ApiController extends OCSController {
 	}
 
 	/**
-	 * Export a project in a human readable CSV file (one line per person sharing in a bill, names instead of IDs)
+	 * Export project in a readable CSV file
 	 *
-	 * @param string $projectId
-	 * @param string|null $name
+	 * Export the project bills to a human readable CSV file: one line per person sharing in a bill,
+	 * names instead of IDs and the paid, spent and balance values of each member at the end
+	 *
+	 * @param string $projectId Project ID
+	 * @param string|null $name Target file name (with optional path), relative to the user's files
 	 * @return DataResponse<Http::STATUS_OK, array{path: string}, array{}>|DataResponse<Http::STATUS_BAD_REQUEST, array<string, string>, array{}>
 	 *
 	 * @throws DoesNotExistException
@@ -1705,8 +1708,11 @@ class ApiController extends OCSController {
 	public function exportCsvProjectReadable(string $projectId, ?string $name = null): DataResponse {
 		try {
 			$projectInfo = $this->projectService->getProjectInfoWithAccessLevel($projectId, $this->userId);
-			$bills = $this->projectService->getBills($projectId, deleted: null);
-			$result = $this->cospendService->exportCsvProjectReadable($projectId, $this->userId, $projectInfo, $bills['bills'], $name);
+			$bills = $this->projectService->getBills($projectId);
+			$statistics = $this->projectService->getStatistics($projectId);
+			$result = $this->cospendService->exportCsvProjectReadable(
+				$projectId, $this->userId, $projectInfo, $bills['bills'], $statistics['stats'], $name
+			);
 		} catch (CospendBasicException $e) {
 			return new DataResponse($e->data, Http::STATUS_BAD_REQUEST);
 		}

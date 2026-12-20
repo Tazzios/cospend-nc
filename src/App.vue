@@ -1223,13 +1223,8 @@ export default {
 		onExportClicked(projectId, readable = false) {
 			const projectName = this.projects[projectId].name
 			const dateStr = formatDateIso(new Date())
-			if (readable) {
-				const filename = projectId + '_readable_' + dateStr + '.csv'
-				network.exportProjectReadable(filename, projectId, projectName)
-				return
-			}
-			const filename = projectId + '_' + dateStr + '.csv'
-			network.exportProject(filename, projectId, projectName)
+			const filename = projectId + (readable ? '_readable_' : '_') + dateStr + '.csv'
+			network.exportProject(filename, projectId, projectName, readable)
 		},
 		onStatsClicked(projectId) {
 			if (this.cospend.currentProjectId !== projectId) {

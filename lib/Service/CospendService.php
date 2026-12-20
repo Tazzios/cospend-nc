@@ -1013,51 +1013,78 @@ class CospendService {
 		string $projectId, string $userId, array $projectInfo, array $bills,
 		?string $outputPath = null, bool $fileSystem = false,
 	): array {
-		// create file
-		if ($outputPath === null) {
-			$outputPath = $projectId . '.csv';
-		} else {
-			if (str_contains($outputPath, '..')) {
-				throw new \Exception('Invalid file name or path');
-			}
-			if (!str_ends_with($outputPath, '.csv')) {
-				$outputPath .= '.csv';
-			}
-		}
+		$outputPath = $this->getCsvOutputPath($outputPath, $projectId . '.csv');
 		if ($fileSystem) {
 			$handler = fopen($outputPath, 'w');
 			if ($handler === false) {
 				return ['message' => 'Failed to open file "' . $outputPath . '" for writing'];
 			}
-		} else {
-			// create export directory if needed
-			$userFolder = $this->root->getUserFolder($userId);
-			$outputDirPath = $this->userConfig->getValueString($userId, Application::APP_ID, 'outputDirectory', '/Cospend', lazy: true);
-			$msg = $this->createAndCheckExportDirectory($userFolder, $outputDirPath);
-			if ($msg !== '') {
-				return ['message' => $msg];
+			foreach ($this->getJsonProject($projectInfo, $bills) as $chunk) {
+				fwrite($handler, $chunk);
 			}
-			$folder = $userFolder->get($outputDirPath);
-			if (!$folder instanceof Folder) {
-				return ['message' => $outputDirPath . ' is not a directory'];
-			}
-			if ($folder->nodeExists($outputPath)) {
-				$folder->get($outputPath)->delete();
-			}
-			$storageFile = $folder->newFile($outputPath);
-			$handler = $storageFile->fopen('w');
+			fclose($handler);
+			return ['path' => $outputPath];
 		}
-		foreach ($this->getJsonProject($projectInfo, $bills) as $chunk) {
+		return $this->writeCsvExportFile($userId, $outputPath, $this->getJsonProject($projectInfo, $bills));
+	}
+
+	/**
+	 * Check a requested CSV output path, or use the default one
+	 *
+	 * @param string|null $outputPath
+	 * @param string $defaultPath
+	 * @return string
+	 * @throws \Exception
+	 */
+	private function getCsvOutputPath(?string $outputPath, string $defaultPath): string {
+		if ($outputPath === null) {
+			return $defaultPath;
+		}
+		if (str_contains($outputPath, '..')) {
+			throw new \Exception('Invalid file name or path');
+		}
+		if (!str_ends_with($outputPath, '.csv')) {
+			$outputPath .= '.csv';
+		}
+		return $outputPath;
+	}
+
+	/**
+	 * Write CSV chunks to a file in the user's export directory, replacing an existing file
+	 *
+	 * @param string $userId
+	 * @param string $outputPath path relative to the export directory
+	 * @param iterable<string> $chunks
+	 * @return array{path: string}|array{message: string}
+	 * @throws InvalidPathException
+	 * @throws LockedException
+	 * @throws NoUserException
+	 * @throws NotFoundException
+	 * @throws NotPermittedException
+	 */
+	private function writeCsvExportFile(string $userId, string $outputPath, iterable $chunks): array {
+		// create export directory if needed
+		$userFolder = $this->root->getUserFolder($userId);
+		$outputDirPath = $this->userConfig->getValueString($userId, Application::APP_ID, 'outputDirectory', '/Cospend', lazy: true);
+		$msg = $this->createAndCheckExportDirectory($userFolder, $outputDirPath);
+		if ($msg !== '') {
+			return ['message' => $msg];
+		}
+		$folder = $userFolder->get($outputDirPath);
+		if (!$folder instanceof Folder) {
+			return ['message' => $outputDirPath . ' is not a directory'];
+		}
+		if ($folder->nodeExists($outputPath)) {
+			$folder->get($outputPath)->delete();
+		}
+		$storageFile = $folder->newFile($outputPath);
+		$handler = $storageFile->fopen('w');
+		foreach ($chunks as $chunk) {
 			fwrite($handler, $chunk);
 		}
-
 		fclose($handler);
-		if ($fileSystem) {
-			return ['path' => $outputPath];
-		} else {
-			$storageFile->touch();
-			return ['path' => $outputDirPath . '/' . $outputPath];
-		}
+		$storageFile->touch();
+		return ['path' => $outputDirPath . '/' . $outputPath];
 	}
 
 	/**
@@ -1165,6 +1192,7 @@ class CospendService {
 	 * @param string $userId
 	 * @param array $projectInfo
 	 * @param array $bills
+	 * @param array $memberStatistics the 'stats' part of IProjectService::getStatistics()
 	 * @param string|null $outputPath
 	 * @return array
 	 * @throws InvalidPathException
@@ -1174,47 +1202,33 @@ class CospendService {
 	 * @throws NotPermittedException
 	 */
 	public function exportCsvProjectReadable(
-		string $projectId, string $userId, array $projectInfo, array $bills, ?string $outputPath = null,
+		string $projectId, string $userId, array $projectInfo, array $bills, array $memberStatistics,
+		?string $outputPath = null,
 	): array {
-		if ($outputPath === null) {
-			$outputPath = $projectId . '_readable.csv';
-		} else {
-			if (str_contains($outputPath, '..')) {
-				throw new \Exception('Invalid file name or path');
-			}
-			if (!str_ends_with($outputPath, '.csv')) {
-				$outputPath .= '.csv';
-			}
-		}
-		$userFolder = $this->root->getUserFolder($userId);
-		$outputDirPath = $this->userConfig->getValueString($userId, Application::APP_ID, 'outputDirectory', '/Cospend', lazy: true);
-		$msg = $this->createAndCheckExportDirectory($userFolder, $outputDirPath);
-		if ($msg !== '') {
-			return ['message' => $msg];
-		}
-		$folder = $userFolder->get($outputDirPath);
-		if (!$folder instanceof Folder) {
-			return ['message' => $outputDirPath . ' is not a directory'];
-		}
-		if ($folder->nodeExists($outputPath)) {
-			$folder->get($outputPath)->delete();
-		}
-		$storageFile = $folder->newFile($outputPath);
-		$handler = $storageFile->fopen('w');
-		foreach ($this->getReadableCsvProject($projectInfo, $bills) as $chunk) {
-			fwrite($handler, $chunk);
-		}
-		fclose($handler);
-		$storageFile->touch();
-		return ['path' => $outputDirPath . '/' . $outputPath];
+		$outputPath = $this->getCsvOutputPath($outputPath, $projectId . '_readable.csv');
+		return $this->writeCsvExportFile(
+			$userId, $outputPath, $this->getReadableCsvProject($projectInfo, $bills, $memberStatistics)
+		);
+	}
+
+	/**
+	 * Prevent spreadsheet applications from interpreting a text cell as a formula (CSV injection)
+	 *
+	 * @param string|null $value
+	 * @return string
+	 */
+	private static function escapeCsvFormula(?string $value): string {
+		$value = $value ?? '';
+		return preg_match('/^[=+\-@\t\r]/', $value) === 1 ? "'" . $value : $value;
 	}
 
 	/**
 	 * @param array $projectInfo
 	 * @param array $bills
+	 * @param array $memberStatistics the 'stats' part of IProjectService::getStatistics()
 	 * @return Generator
 	 */
-	public function getReadableCsvProject(array $projectInfo, array $bills): Generator {
+	public function getReadableCsvProject(array $projectInfo, array $bills, array $memberStatistics): Generator {
 		$buffer = fopen('php://memory', 'r+');
 		$memberIdToName = [];
 		foreach ($projectInfo['members'] as $member) {
@@ -1235,13 +1249,6 @@ class CospendService {
 		// show dates and times in the user's time zone
 		$timeZone = $this->dateTimeZone->getTimeZone();
 
-		$memberPaid = [];
-		$memberSpent = [];
-		foreach ($projectInfo['members'] as $member) {
-			$memberPaid[$member['id']] = 0.0;
-			$memberSpent[$member['id']] = 0.0;
-		}
-
 		// UTF-8 BOM so spreadsheet applications detect the encoding
 		yield "\xEF\xBB\xBF";
 		yield $this->formatCsvRecord($buffer, [
@@ -1252,7 +1259,7 @@ class CospendService {
 			$this->l10n->t('Currency'),
 			$this->l10n->t('Paid by'),
 			$this->l10n->t('Share of'),
-			$this->l10n->t('Share'),
+			$this->l10n->t('Share amount'),
 			$this->l10n->t('Category'),
 			$this->l10n->t('Payment mode'),
 			$this->l10n->t('Comment'),
@@ -1264,10 +1271,8 @@ class CospendService {
 
 		foreach ($bills as $bill) {
 			$amount = (float)$bill['amount'];
-			$weightSum = 0.0;
-			foreach ($bill['owers'] as $ower) {
-				$weightSum += (float)$ower['weight'];
-			}
+			// same share computation as the balances and statistics
+			[$owerWeights, $nbOwerShares] = LocalProjectService::getOwerShares($bill['owers']);
 
 			$categoryId = (int)$bill['categoryid'];
 			if ($categoryId === Application::CATEGORY_REIMBURSEMENT) {
@@ -1278,47 +1283,40 @@ class CospendService {
 			$paymentModeName = $paymentModes[(int)$bill['paymentmodeid']]['name'] ?? '';
 			$dateTime = DateTime::createFromFormat('U', (string)$bill['timestamp']);
 			$dateTime->setTimezone($timeZone);
-			if (isset($memberPaid[$bill['payer_id']])) {
-				$memberPaid[$bill['payer_id']] += $amount;
-			}
 
 			// one row per person who shares in the bill
 			foreach ($bill['owers'] as $ower) {
-				$share = $weightSum > 0 ? $amount * (float)$ower['weight'] / $weightSum : 0.0;
-				if (isset($memberSpent[$ower['id']])) {
-					$memberSpent[$ower['id']] += $share;
-				}
+				$share = $amount / $nbOwerShares * $owerWeights[$ower['id']];
+				// text cells are escaped, amounts are numbers and can be negative
 				yield $this->formatCsvRecord($buffer, [
 					$dateTime->format('Y-m-d'),
 					$dateTime->format('H:i'),
-					$bill['what'],
+					self::escapeCsvFormula($bill['what']),
 					$formatAmount($amount),
-					$currency,
-					$memberIdToName[$bill['payer_id']] ?? '',
-					$ower['name'],
+					self::escapeCsvFormula($currency),
+					self::escapeCsvFormula($memberIdToName[$bill['payer_id']] ?? ''),
+					self::escapeCsvFormula($ower['name']),
 					$formatAmount($share),
-					$categoryName,
-					$paymentModeName,
-					$bill['comment'] ?? '',
+					self::escapeCsvFormula($categoryName),
+					self::escapeCsvFormula($paymentModeName),
+					self::escapeCsvFormula($bill['comment'] ?? ''),
 				], $separator);
 			}
 		}
 
-		// balance per member, after an empty line
+		// paid, spent and balance per member as computed by the project statistics, after an empty line
 		yield "\n" . $this->formatCsvRecord($buffer, [
-			$this->l10n->t('Member'),
+			$this->l10n->t('Member name'),
 			$this->l10n->t('Paid'),
 			$this->l10n->t('Spent'),
 			$this->l10n->t('Balance'),
 		], $separator);
-		foreach ($projectInfo['members'] as $member) {
-			$paid = $memberPaid[$member['id']];
-			$spent = $memberSpent[$member['id']];
+		foreach ($memberStatistics as $stat) {
 			yield $this->formatCsvRecord($buffer, [
-				$member['name'],
-				$formatAmount($paid),
-				$formatAmount($spent),
-				$formatAmount(round($paid - $spent, 2) + 0.0),
+				self::escapeCsvFormula($stat['member']['name']),
+				$formatAmount((float)$stat['paid']),
+				$formatAmount((float)$stat['spent']),
+				$formatAmount(round((float)$stat['balance'], 2) + 0.0),
 			], $separator);
 		}
 
